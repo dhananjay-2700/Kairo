@@ -27,6 +27,8 @@ export default function BlueprintGenerator() {
 
   // Completed generated blueprint document
   const [reportData, setReportData] = useState<BlueprintReport | null>(null);
+  const [backendData, setBackendData] = useState<any>(null);
+  const [isRealBackend, setIsRealBackend] = useState(false);
 
   const simulationLogs = [
     `[SYS_INFO] Initializing KAIRO multi-agent compile thread...`,
@@ -50,7 +52,7 @@ export default function BlueprintGenerator() {
     `[SYS_SUCCESS] Blueprint report generated successfully. Ready for founder deployment.`
   ];
 
-  const handleStartCompilation = (e: React.FormEvent) => {
+  const handleStartCompilation = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!projectName.trim() || !pitch.trim()) {
       playAlarm();
@@ -59,14 +61,118 @@ export default function BlueprintGenerator() {
 
     playTechClick();
     setStep('compiling');
-    setLogs([]);
+    setLogs(['[SYS_INFO] Initializing connection to KAIRO backend...']);
     setLogIndex(0);
-    setProgress(0);
+    setProgress(5);
+
+    try {
+      // 1. Analyze Idea
+      const analyzeRes = await fetch('http://localhost:5000/analyze-idea', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idea: `${projectName} - ${pitch} (Competitors: ${competitors})` })
+      });
+      
+      if (!analyzeRes.ok) throw new Error('Backend analyze failed');
+      const { session_id } = await analyzeRes.json();
+      setLogs(prev => [...prev, `[SYS_INFO] Cleaned & normalized input. Session registered: ${session_id}`, `[SYS_INFO] Dispatched multi-agent advisory council...`]);
+      setProgress(15);
+
+      // 2. Run War Room
+      const runRes = await fetch('http://localhost:5000/run-war-room', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ session_id })
+      });
+      if (!runRes.ok) throw new Error('Backend run war room failed');
+
+      // 3. Poll for report
+      let finished = false;
+      let attempts = 0;
+      const maxAttempts = 35; // 35 seconds max poll
+      
+      while (!finished && attempts < maxAttempts) {
+        await new Promise(resolve => setTimeout(resolve, 800));
+        attempts++;
+        
+        const reportRes = await fetch(`http://localhost:5000/report/${session_id}`);
+        if (!reportRes.ok) throw new Error('Backend poll failed');
+        const reportJson = await reportRes.json();
+
+        // Update logs dynamically
+        if (reportJson.logs && reportJson.logs.length > 0) {
+          setLogs(prev => {
+            const newLogs = reportJson.logs.filter((l: string) => !prev.includes(l));
+            return [...prev, ...newLogs];
+          });
+        }
+
+        // Update progress
+        setProgress(Math.min(98, 15 + Math.round((attempts / maxAttempts) * 83)));
+
+        if (reportJson.status === 'completed') {
+          finished = true;
+          playHumSuccess();
+          
+          // Map backend report to BlueprintReport structure
+          const parsedCompetitors = reportJson.competitors || [];
+          const blueprint: BlueprintReport = {
+            projectName,
+            pitch,
+            marketValidation: {
+              tam: reportJson.market?.size || '$4.2B global TAM',
+              targetPersona: reportJson.summary || 'Target audience segment',
+              competitors: parsedCompetitors,
+              viabilityScore: Math.round(reportJson.score * 10),
+              riskDisclaimer: reportJson.decisions?.find((d: string) => d.includes('❌ Avoid')) || 'Unit economics risk safeguards required.'
+            },
+            technicalArchitecture: {
+              recommendedStack: reportJson.mvp?.features || ['Next.js', 'Express', 'PostgreSQL'],
+              scalingStrategy: reportJson.agent_responses?.cyrus || 'Horizontal auto-scaling server architecture.',
+              timeline: reportJson.mvp?.timeline || '4 weeks to beta'
+            },
+            investorReadiness: {
+              recommendedFunding: reportJson.agent_responses?.iris || '$1.2M Pre-Seed round',
+              useOfFunds: [
+                '65% Core engineering & product development',
+                '20% Initial customer acquisition and loops',
+                '15% General administrative & operations'
+              ],
+              strengths: reportJson.decisions?.filter((d: string) => !d.includes('❌ Avoid')) || ['Defensible software model']
+            }
+          };
+
+          setBackendData(reportJson);
+          setReportData(blueprint);
+          setIsRealBackend(true);
+          setProgress(100);
+          
+          // Short delay to let progress reach 100%
+          setTimeout(() => {
+            setStep('report');
+          }, 450);
+        } else if (reportJson.status === 'failed') {
+          throw new Error('Backend debate pipeline failed');
+        }
+      }
+
+      if (attempts >= maxAttempts) {
+        throw new Error('Backend debate timeout');
+      }
+
+    } catch (err: any) {
+      console.warn('Backend not available or failed. Falling back to offline simulator:', err.message);
+      // Run the standard simulated pipeline
+      setIsRealBackend(false);
+      setLogs([]);
+      setLogIndex(0);
+      setProgress(0);
+    }
   };
 
-  // Compile simulations effect
+  // Compile simulations effect (runs only if backend is not used)
   useEffect(() => {
-    if (step !== 'compiling') return;
+    if (step !== 'compiling' || isRealBackend) return;
 
     if (logIndex < simulationLogs.length) {
       const logTimer = setTimeout(() => {
@@ -116,7 +222,7 @@ export default function BlueprintGenerator() {
       }, 800);
       return () => clearTimeout(completionTimer);
     }
-  }, [step, logIndex]);
+  }, [step, logIndex, isRealBackend]);
 
   const handlePrint = () => {
     playTechClick();
@@ -419,6 +525,121 @@ export default function BlueprintGenerator() {
                 </div>
               </div>
 
+              {/* DECISION ENGINE SCORECARD & DECISIONS (Only displayed if backend is real) */}
+              {isRealBackend && backendData && (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-8 p-6 bg-surface-hover/20 rounded-2xl border border-border shadow-sm print:border-[#ccc] print:bg-transparent">
+                  {/* Left Column: Weighted Score */}
+                  <div className="space-y-4">
+                    <h3 className="font-headline text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                      Decision Engine Analysis Score
+                    </h3>
+                    <div className="flex items-center gap-6">
+                      <div className="relative w-24 h-24 flex items-center justify-center shrink-0">
+                        {/* Circular progress bar */}
+                        <svg className="w-full h-full -rotate-90">
+                          <circle
+                            className="text-border"
+                            cx="48"
+                            cy="48"
+                            fill="transparent"
+                            r="42"
+                            stroke="currentColor"
+                            strokeWidth="8"
+                          />
+                          <circle
+                            className="text-brand"
+                            cx="48"
+                            cy="48"
+                            fill="transparent"
+                            r="42"
+                            stroke="currentColor"
+                            strokeWidth="8"
+                            strokeDasharray="263.89"
+                            strokeDashoffset={263.89 - (263.89 * (backendData.score || 0)) / 10}
+                            strokeLinecap="round"
+                          />
+                        </svg>
+                        <div className="absolute flex flex-col items-center justify-center">
+                          <span className="font-headline text-3xl font-extrabold text-foreground">
+                            {backendData.score}
+                          </span>
+                          <span className="text-[10px] text-muted-foreground font-mono">/ 10</span>
+                        </div>
+                      </div>
+                      
+                      <div className="space-y-1 flex-1">
+                        <span className="text-xs font-bold text-brand uppercase tracking-wider block">
+                          Weighted Decision Metric
+                        </span>
+                        <p className="text-xs text-muted-foreground leading-relaxed">
+                          Formula: Demand (30%) + Competition (20%) + Feasibility (20%) + Monetization (15%) + Innovation (15%).
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* Breakdown details */}
+                    {backendData.scoreBreakdown && (
+                      <div className="space-y-2.5 pt-3 border-t border-border/60">
+                        {[
+                          { label: "Market Demand", weight: "30%", val: backendData.scoreBreakdown.marketDemand },
+                          { label: "Competition Control", weight: "20%", val: backendData.scoreBreakdown.competition },
+                          { label: "Tech Feasibility", weight: "20%", val: backendData.scoreBreakdown.feasibility },
+                          { label: "Monetization Scale", weight: "15%", val: backendData.scoreBreakdown.monetization },
+                          { label: "Venture Innovation", weight: "15%", val: backendData.scoreBreakdown.innovation }
+                        ].map((factor, idx) => (
+                          <div key={idx} className="space-y-1">
+                            <div className="flex justify-between text-[11px]">
+                              <span className="font-medium text-foreground">{factor.label} ({factor.weight})</span>
+                              <span className="font-mono text-muted-foreground">{factor.val}%</span>
+                            </div>
+                            <div className="h-1.5 bg-background border border-border/30 rounded-full overflow-hidden">
+                              <div
+                                  className="h-full bg-brand rounded-full"
+                                  style={{ width: `${factor.val}%` }}
+                              />
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Right Column: Decisions */}
+                  <div className="space-y-4">
+                    <h3 className="font-headline text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                      Founding Board Tactical Directives
+                    </h3>
+                    <div className="space-y-3.5">
+                      {backendData.decisions && backendData.decisions.map((dec: string, idx: number) => {
+                        let isBuild = dec.toLowerCase().includes('build') || dec.includes('✅');
+                        let isAvoid = dec.toLowerCase().includes('avoid') || dec.includes('❌');
+                        let isPivot = dec.toLowerCase().includes('pivot') || dec.includes('🔁');
+
+                        return (
+                          <div key={idx} className="p-3 bg-background border border-border/70 rounded-xl flex items-start gap-3 shadow-sm hover:border-brand/40 transition-colors">
+                            <div className="mt-0.5 shrink-0">
+                              {isBuild && <CheckCircle className="w-4 h-4 text-emerald-500" />}
+                              {isAvoid && <ShieldAlert className="w-4 h-4 text-rose-500" />}
+                              {isPivot && <RefreshCw className="w-4 h-4 text-cyan-500 animate-spin" />}
+                            </div>
+                            <div>
+                              <span className="text-[11px] font-mono font-bold tracking-wider uppercase block text-muted-foreground">
+                                {isBuild && "BUILD VECTOR"}
+                                {isAvoid && "AVOID THREAT"}
+                                {isPivot && "PIVOT STRATEGY"}
+                              </span>
+                              <p className="text-xs text-foreground font-medium leading-relaxed mt-0.5">
+                                {dec.replace(/^[✅❌🔁]\s*(Build|Avoid|Pivot):\s*/i, '')}
+                              </p>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {/* SECTION 1: EXECUTIVE BRIEF */}
               <div className="space-y-4">
                 <h3 className="font-headline text-sm font-bold text-foreground tracking-wider uppercase pb-2 border-b border-border print:text-black">
@@ -522,6 +743,93 @@ export default function BlueprintGenerator() {
                         ))}
                       </ul>
                     </div>
+                  </div>
+                </div>
+              )}
+
+              {/* SECTION 5: ADVISORY WAR ROOM DEBATE TRANSCRIPT */}
+              {isRealBackend && backendData && backendData.agent_responses && (
+                <div className="space-y-6 mt-8 print:break-before-page">
+                  <h3 className="font-headline text-sm font-bold text-foreground tracking-wider uppercase pb-2 border-b border-border print:text-black">
+                    V. War Room Advisory Debate Transcript
+                  </h3>
+                  
+                  <p className="text-xs text-muted-foreground leading-relaxed -mt-2">
+                    Below are the raw structured transcripts from the Founding Advisory Board debate. In Round 2, the agents analyzed each other's opinions and challenged critical assumptions.
+                  </p>
+
+                  <div className="grid grid-cols-1 gap-6">
+                    {[
+                      { key: 'marcus', name: 'Marcus', role: 'Market Analyst', color: 'text-amber-400', border: 'border-amber-500/20', bg: 'bg-amber-500/5' },
+                      { key: 'vera', name: 'Vera', role: 'Idea Validator', color: 'text-emerald-400', border: 'border-emerald-500/20', bg: 'bg-emerald-500/5' },
+                      { key: 'cyrus', name: 'Cyrus', role: 'Technical Architect', color: 'text-cyan-400', border: 'border-cyan-500/20', bg: 'bg-cyan-500/5' },
+                      { key: 'iris', name: 'Iris', role: 'Investor Liaison', color: 'text-rose-400', border: 'border-rose-500/20', bg: 'bg-rose-500/5' },
+                      { key: 'otto', name: 'Otto', role: 'Competitor Analyst', color: 'text-purple-400', border: 'border-purple-500/20', bg: 'bg-purple-500/5' }
+                    ].map(agentMeta => {
+                      const data = backendData.agent_responses[agentMeta.key];
+                      if (!data) return null;
+
+                      return (
+                        <div key={agentMeta.key} className={`p-6 rounded-2xl border ${agentMeta.border} ${agentMeta.bg} space-y-4 hover:border-brand/40 transition-all shadow-sm`}>
+                          <div className="flex justify-between items-start">
+                            <div>
+                              <h4 className={`font-headline text-base font-bold ${agentMeta.color}`}>
+                                {data.agent || agentMeta.name}
+                              </h4>
+                              <p className="text-[10px] font-mono tracking-wider uppercase text-muted-foreground font-semibold">
+                                {agentMeta.role}
+                              </p>
+                            </div>
+                            <span className="text-[9px] bg-background border border-border px-2 py-0.5 rounded-full font-mono font-medium text-muted-foreground uppercase">
+                              Active Member
+                            </span>
+                          </div>
+
+                          <p className="text-xs text-foreground italic font-body leading-relaxed">
+                            "{data.verdict}"
+                          </p>
+
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs font-body pt-2 border-t border-border/40">
+                            {/* Risks */}
+                            {data.risks && data.risks.length > 0 && (
+                              <div className="space-y-1.5">
+                                <span className="text-[10px] font-mono font-bold uppercase text-rose-500/80 tracking-wider">Identified Risk Vectors</span>
+                                <ul className="list-disc list-inside space-y-1 text-muted-foreground">
+                                  {data.risks.map((risk: string, i: number) => (
+                                    <li key={i} className="leading-relaxed">{risk}</li>
+                                  ))}
+                                </ul>
+                              </div>
+                            )}
+
+                            {/* Questions */}
+                            {data.questions && data.questions.length > 0 && (
+                              <div className="space-y-1.5">
+                                <span className="text-[10px] font-mono font-bold uppercase text-amber-500/80 tracking-wider">Advisory Questions</span>
+                                <ul className="list-disc list-inside space-y-1 text-muted-foreground">
+                                  {data.questions.map((q: string, i: number) => (
+                                    <li key={i} className="leading-relaxed">{q}</li>
+                                  ))}
+                                </ul>
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Challenges (Round 2) */}
+                          {data.challenges && data.challenges.length > 0 && (
+                            <div className="p-3 bg-background border border-border/70 rounded-xl space-y-1 text-xs font-body shadow-inner">
+                              <span className="text-[9px] font-mono font-bold uppercase text-brand tracking-wider flex items-center gap-1.5">
+                                <span className="w-1.5 h-1.5 rounded-full bg-brand animate-pulse" />
+                                Round 2 Boardroom Challenge:
+                              </span>
+                              <p className="text-foreground leading-relaxed font-medium">
+                                {data.challenges[0]}
+                              </p>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               )}
